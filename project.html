@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Gesture Controlled 3D Particle Solar System</title>
+
+<style>
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: black;
+  }
+  video { display: none; }
+  #info {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    color: white;
+    font-family: Arial, sans-serif;
+    font-size: 14px;
+    opacity: 0.85;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+
+<video id="video" autoplay playsinline></video>
+
+<div id="info">
+✋ Hand Open → Expand<br>
+✊ Hand Close → Shrink<br>
+🤏 Pinch → Color & Orbit Speed<br>
+✌️ Two Fingers → Switch Shape
+</div>
+
+<!-- THREE.JS -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+<!-- MEDIAPIPE -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+/* =========================
+   THREE.JS SETUP
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  1000
+);
+camera.position.z = 35;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+ LIGHTS
+========================= */
+scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+const pointLight = new THREE.PointLight(0xffffff, 1);
+pointLight.position.set(15, 20, 20);
+scene.add(pointLight);
+
+/* =========================
+   PARTICLE MATERIAL
+========================= */
+const material = new THREE.PointsMaterial({
+  size: 0.15,
+  color: 0xff4d6d,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false
+});
+
+/* =========================
+   SHAPE GENERATORS
+========================= */
+const COUNT = 6000;
+
+function heart() {
+  const a = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    const t = Math.random() * Math.PI * 2;
+    const x = 16 * Math.pow(Math.sin(t), 3);
+    const y =
+      13 * Math.cos(t) -
+      5 * Math.cos(2*t) -
+      2 * Math.cos(3*t) -
+      Math.cos(4*t);
+    a.set([x*0.05, y*0.05, (Math.random()-0.5)*5], i*3);
+  }
+  return a;
+}
+
+function saturn() {
+  const a = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = 10 + Math.random() * 2;
+    a.set([
+      Math.cos(ang) * r,
+      (Math.random() - 0.5) * 2,
+      Math.sin(ang) * r
+    ], i*3);
+  }
+  return a;
+}
+
+function fireworks() {
+  const a = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    const a1 = Math.random() * Math.PI * 2;
+    const a2 = Math.random() * Math.PI;
+    const r = Math.random() * 10;
+    a.set([
+      r * Math.sin(a2) * Math.cos(a1),
+      r * Math.cos(a2),
+      r * Math.sin(a2) * Math.sin(a1)
+    ], i*3);
+  }
+  return a;
+}
+
+const shapes = [heart, saturn, fireworks];
+let shapeIndex = 0;
+
+/* =========================
+   PARTICLES
+========================= */
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute(
+  "position",
+  new THREE.BufferAttribute(shapes[0](), 3)
+);
+
+const particles = new THREE.Points(geometry, material);
+scene.add(particles);
+
+/* =========================
+   PLANETS (ORBITING)
+========================= */
+const planetGroup = new THREE.Group();
+scene.add(planetGroup);
+
+const planets = [];
+
+function createPlanet(size, distance, speed, color) {
+  const geo = new THREE.SphereGeometry(size, 32, 32);
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 0.6
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  planetGroup.add(mesh);
+
+  planets.push({
+    mesh,
+    distance,
+    speed,
+    angle: Math.random() * Math.PI * 2
+  });
+}
+
+createPlanet(1.2, 15, 0.01, 0x66ccff);
+createPlanet(0.9, 20, 0.007, 0xffaa00);
+createPlanet(0.6, 25, 0.005, 0xff44aa);
+
+/* =========================
+   HAND TRACKING
+========================= */
+const hands = new Hands({
+  locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+});
+
+hands.setOptions({
+  maxNumHands: 1,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.7,
+  minTrackingConfidence: 0.7
+});
+
+let orbitBoost = 1;
+let lastSwitch = 0;
+
+hands.onResults(res => {
+  if (!res.multiHandLandmarks.length) return;
+
+  const lm = res.multiHandLandmarks[0];
+  const thumb = lm[4];
+  const index = lm[8];
+  const middle = lm[12];
+
+  const pinch = Math.hypot(
+    thumb.x - index.x,
+    thumb.y - index.y
+  );
+
+  // SCALE
+  particles.scale.setScalar(
+    THREE.MathUtils.clamp(1 + (0.25 - pinch) * 6, 0.6, 2.5)
+  );
+
+  // COLOR
+  material.color.setHSL(
+    THREE.MathUtils.clamp(pinch * 2, 0, 1),
+    1,
+    0.6
+  );
+
+  // ORBIT SPEED
+  orbitBoost = THREE.MathUtils.clamp(
+    1 + (0.3 - pinch) * 5,
+    0.3,
+    3
+  );
+
+  // SHAPE SWITCH
+  if (Math.abs(index.y - middle.y) < 0.04 && Date.now() - lastSwitch > 900) {
+    shapeIndex = (shapeIndex + 1) % shapes.length;
+    geometry.setAttribute(
+      "position",
+      new THREE.BufferAttribute(shapes[shapeIndex](), 3)
+    );
+    lastSwitch = Date.now();
+  }
+});
+
+/* =========================
+   CAMERA INPUT
+========================= */
+const video = document.getElementById("video");
+
+const cam = new Camera(video, {
+  onFrame: async () => {
+    await hands.send({ image: video });
+  },
+  width: 640,
+  height: 480
+});
+cam.start();
+
+/* =========================
+   ANIMATION LOOP
+========================= */
+let t = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  t += 0.01;
+
+  // particles
+  particles.rotation.y += 0.0015;
+  particles.rotation.x += 0.001;
+  particles.position.y = Math.sin(t) * 0.5;
+
+  // planets orbit
+  planets.forEach(p => {
+    p.angle += p.speed * orbitBoost;
+    p.mesh.position.set(
+      Math.cos(p.angle) * p.distance,
+      0,
+      Math.sin(p.angle) * p.distance
+    );
+  });
+
+  renderer.render(scene, camera);
+}
+animate();
+
+/* =========================
+   RESIZE
+========================= */
+window.addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+
+</body>
+</html>
